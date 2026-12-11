@@ -89,6 +89,14 @@ export const menus = [
       },
     ],
   },
+  ...(process.env.NEXT_PUBLIC_C2_EMULATOR_MODE === "true" ? [{
+    title: "OPERATIONS",
+    items: [{
+      label: "Missions terrain (test)",
+      icon: <DirectionsCarRoundedIcon sx={{ color: iconColor }} />,
+      href: "/missions-terrain",
+    }],
+  }] : []),
   {
     title: "ADMINISTRATION",
     items: [
