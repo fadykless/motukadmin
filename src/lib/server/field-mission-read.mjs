@@ -4,7 +4,7 @@ const states=['awaiting_assignment','assigned','agent_accepted','refused','cance
 const idFor=(caseId,revision)=>createHash('sha256').update(JSON.stringify(['field-visit-mission-v1',caseId,revision])).digest('hex');
 // No public endpoint. Caller must supply a server-authenticated scope policy.
 export function createFieldMissionReader({db,authorizeScope,env=process.env}){
- return {async read({missionId,actor}){
+ const reader={async read({missionId,actor}){
  assertQueueEnvironment(env);
  if(!validKey(missionId))throw new QueueError(400,'INVALID_MISSION_ID');
  if(!actor||typeof authorizeScope!=='function')throw new QueueError(403,'MISSION_ACCESS_DENIED');
@@ -23,5 +23,24 @@ export function createFieldMissionReader({db,authorizeScope,env=process.env}){
  if(!/^[A-Za-z0-9_-]{1,128}$/.test(v.productId||'')||v.agreements?.buyer!==true||v.agreements?.seller!==true||s?.placeShareConsent!==true||!Number.isSafeInteger(s.startsAtMs)||typeof s.place!=='string'||s.place.trim().length<12||s.place.length>200||/[\x00-\x1f\x7f]/.test(s.place)||typeof s.city!=='string'||s.city.length>80||typeof s.timeZone!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s.localDateTime||''))throw new QueueError(409,'MISSION_VISIT_INVALID');
  return {...dto,appointment:{productId:v.productId,url:'https://motukapp.com/marketplace/'+v.productId,startsAtMs:s.startsAtMs,timeZone:s.timeZone,localDateTime:s.localDateTime,city:s.city,place:s.place}};
  });
+ },async list({actor,status=null,after=null,limit=20}={}){
+ assertQueueEnvironment(env);
+ if(!actor||typeof authorizeScope!=='function')throw new QueueError(403,'MISSION_ACCESS_DENIED');
+ if((status!==null&&!states.includes(status))||(after!==null&&!validKey(after))||!Number.isInteger(limit)||limit<1||limit>50)throw new QueueError(400,'INVALID_MISSION_QUERY');
+ // Scan a bounded page; every returned record is independently reauthorized.
+ let query=db.collection('motukaFieldMissionsV1');
+ if(status!==null)query=query.where('status','==',status);
+ query=query.orderBy('__name__');
+ if(after!==null)query=query.startAfter(after);
+ const snapshot=await query.limit(limit+1).get();
+ const items=[];const page=snapshot.docs.slice(0,limit);
+ for(const doc of page){
+ if(!validKey(doc.id))continue;
+ try{const item=await reader.read({missionId:doc.id,actor});if(status===null||item.status===status)items.push(item);}
+ catch(error){if(![403,404,409].includes(error.status))throw error;}
+ }
+ // Internal scan cursor only: do not expose raw cursors to untrusted clients.
+ return {items,nextScanCursor:snapshot.docs.length>limit?page[page.length-1].id:null};
  }};
+ return reader;
 }
