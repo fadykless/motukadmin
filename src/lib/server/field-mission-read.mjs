@@ -28,6 +28,17 @@ export function createFieldMissionReader({db,authorizeScope,env=process.env}){
  if(records.size<5&&matches.length===1)dto.presence[role]='expected_present';
  }
  }
+ if(m.status==='agent_accepted'&&v.status==='confirmed'){
+ const now=Date.now();
+ const proposals=await tx.get(db.collection('waVisitRescheduleOperationsV1').where('missionId','==',missionId).limit(21));
+ dto.rescheduleRequests=[];
+ if(proposals.size<=20)for(const doc of proposals.docs){
+ const p=doc.data(),t=p.slot;
+ if(p.schema!=='motuka.whatsapp.visit-reschedule-operations.v1'||p.fixtureOnly!==true||p.proposalId!==doc.id||!validKey(doc.id)||p.caseId!==m.caseId||p.requestId!==m.requestId||p.missionId!==missionId||p.revision!==m.visitRevision||p.state!=='pending_review'||!validKey(p.buyerDecisionKey)||!validKey(p.sellerVenueConfirmationKey)||!Number.isSafeInteger(p.expiresAtMs)||p.expiresAtMs<=now||!Number.isSafeInteger(t?.startsAtMs)||t.startsAtMs<=now||t.placeShareConsent!==true||typeof t.place!=='string'||t.place.trim().length<12||t.place.length>200||typeof t.city!=='string'||t.city.length>80||typeof t.timeZone!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(t.localDateTime||''))continue;
+ dto.rescheduleRequests.push({proposalId:doc.id,status:p.state,startsAtMs:t.startsAtMs,localDateTime:t.localDateTime,timeZone:t.timeZone,city:t.city,place:t.place,expiresAtMs:p.expiresAtMs});
+ }
+ dto.rescheduleReviewOverflow=proposals.size>20;
+ }
  return {...dto,appointment:{productId:v.productId,url:'https://motukapp.com/marketplace/'+v.productId,startsAtMs:s.startsAtMs,timeZone:s.timeZone,localDateTime:s.localDateTime,city:s.city,place:s.place}};
  });
  },async list({actor,status=null,after=null,limit=20}={}){
