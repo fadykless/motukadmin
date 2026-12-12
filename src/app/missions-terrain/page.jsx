@@ -28,7 +28,7 @@ function AgentPicker({mission,onAssigned}){
  return ()=>{active=false;};
  },[open,cursor,mission.missionId,mission.version,mission.assignmentVersion]);
  return <Box>
- <Button variant="outlined" disabled={submitting} onClick={()=>{setOpen(v=>!v);setCursor(null);setSelected("");}}>{open?"Fermer":"Rechercher un agent"}</Button>
+ <Button variant="outlined" disabled={submitting} onClick={()=>{setOpen(v=>!v);setCursor(null);setSelected("");}}>{open?"Fermer":mission.status==="refused"?"Réaffecter la mission":"Rechercher un agent"}</Button>
  {open&&<Stack spacing={2} sx={{mt:2}}>
  <Alert severity="info">Disponibilités déclarées uniquement. Aucun créneau réservé.</Alert>
  {busy&&<CircularProgress size={22}/>}
@@ -37,7 +37,7 @@ function AgentPicker({mission,onAssigned}){
  {!items.length&&<Typography variant="body2">Aucun candidat dans cette page.</Typography>}
  <Stack direction="row" spacing={1}><Button disabled={submitting||!cursor} onClick={()=>setCursor(null)}>Première page</Button><Button disabled={submitting||!next} onClick={()=>setCursor(next)}>Suivant</Button></Stack>
  {submitError&&<Alert severity="error">{submitError}</Alert>}
- <Button variant="contained" disabled={submitting||!selected||!!submitError} onClick={confirm}>{submitting?"Affectation en cours…":"Confirmer l’affectation"}</Button></>}
+ <Button variant="contained" disabled={submitting||!selected||!!submitError} onClick={confirm}>{submitting?"Affectation en cours…":mission.status==="refused"?"Confirmer la réaffectation":"Confirmer l’affectation"}</Button></>}
  </Stack>}
  </Box>;
 }
@@ -75,8 +75,8 @@ export default function FieldMissionsPage(){
  <Stack spacing={1}>
  <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center"><Chip label={labels[item.status]||"Statut inconnu"}/><Typography variant="caption">Mission {item.missionId.slice(0,12)}</Typography></Stack>
  {item.appointment?<><Typography fontWeight={700}>Visite de véhicule</Typography><Typography>{item.appointment.localDateTime.replace("T"," à ")} · {item.appointment.timeZone}</Typography><Typography>{item.appointment.city} — {item.appointment.place}</Typography><Button component="a" href={item.appointment.url} target="_blank" rel="noopener noreferrer" sx={{alignSelf:"flex-start"}}>Voir l’annonce</Button></>:<Typography>Rendez-vous historique non disponible.</Typography>}
- <Typography variant="body2">Agent : {item.assigned?"Affecté":"Non affecté"}</Typography>
- {item.status==="awaiting_assignment"&&item.appointment&&<AgentPicker key={item.missionId+":"+item.version} mission={item} onAssigned={()=>{setCursor(null);setHistory([]);setRefresh(v=>v+1);}}/> }
+ <Typography variant="body2">Agent : {item.status==="refused"?"Dernier agent : refus":item.assigned?"Affecté":"Non affecté"}</Typography>
+ {["awaiting_assignment","refused"].includes(item.status)&&item.appointment&&<AgentPicker key={item.missionId+":"+item.version} mission={item} onAssigned={()=>{setCursor(null);setHistory([]);setRefresh(v=>v+1);}}/> }
  </Stack></Paper>)}
  <Stack direction="row" spacing={2}><Button disabled={busy||!history.length} onClick={()=>{setCursor(history[history.length-1]);setHistory(h=>h.slice(0,-1));}}>Précédent</Button><Button disabled={busy||!next} onClick={()=>{setHistory(h=>[...h,cursor]);setCursor(next);}}>Suivant</Button></Stack>
  </Box>;
