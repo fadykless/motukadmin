@@ -1,8 +1,19 @@
 "use client";
-import {useEffect,useState} from "react";
+import {useEffect,useState,useRef} from "react";
 import {Alert,Box,Button,Chip,CircularProgress,MenuItem,Paper,Stack,TextField,Typography} from "@mui/material";
 import {adminApi} from "@/lib/client/admin-api";
-function AgentPicker({mission}){
+function AgentPicker({mission,onAssigned}){
+ const [submitting,setSubmitting]=useState(false),[submitError,setSubmitError]=useState('');
+ const lock=useRef(false);
+ async function confirm(){
+ if(lock.current||busy||!items.some(a=>a.agentKey===selected))return;
+ lock.current=true;setSubmitting(true);setSubmitError('');
+ try{const result=await adminApi('/api/admin/field-missions/'+mission.missionId+'/assign',{method:'POST',body:JSON.stringify({agentKey:selected,expectedVersion:mission.version,expectedAssignmentVersion:mission.assignmentVersion})});
+ if(result.missionId!==mission.missionId||result.status!=='assigned'||result.version!==mission.version+1||result.assignmentVersion!==mission.assignmentVersion+1)throw new Error('UNEXPECTED_RESULT');
+ onAssigned();
+ }catch(e){setSubmitError(({AGENT_SLOT_CONFLICT:'Cet agent a déjà un rendez-vous sur ce créneau.',MISSION_CHANGED:'La mission a changé. Actualisez la liste.',AGENT_UNAVAILABLE:'Cet agent n’est plus disponible.',MISSION_API_DISABLED:'L’affectation de test est désactivée.',MISSION_NOT_ACCESSIBLE:'Vous ne disposez pas des permissions nécessaires.'})[e.message]||'Affectation non confirmée. Actualisez la mission avant de réessayer.');}finally{lock.current=false;setSubmitting(false);}
+ }
+
  const [open,setOpen]=useState(false),[items,setItems]=useState([]),[cursor,setCursor]=useState(null),[next,setNext]=useState(null),[selected,setSelected]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
  useEffect(()=>{
  if(!open)return;
@@ -17,15 +28,16 @@ function AgentPicker({mission}){
  return ()=>{active=false;};
  },[open,cursor,mission.missionId,mission.version,mission.assignmentVersion]);
  return <Box>
- <Button variant="outlined" onClick={()=>{setOpen(v=>!v);setCursor(null);setSelected("");}}>{open?"Fermer":"Rechercher un agent"}</Button>
+ <Button variant="outlined" disabled={submitting} onClick={()=>{setOpen(v=>!v);setCursor(null);setSelected("");}}>{open?"Fermer":"Rechercher un agent"}</Button>
  {open&&<Stack spacing={2} sx={{mt:2}}>
  <Alert severity="info">Disponibilités déclarées uniquement. Aucun créneau réservé.</Alert>
  {busy&&<CircularProgress size={22}/>}
  {error&&<Alert severity="error">{error}</Alert>}
- {!busy&&!error&&<><TextField select fullWidth label="Agent terrain" value={selected} onChange={e=>setSelected(e.target.value)} disabled={!items.length}><MenuItem value="">Sélectionner</MenuItem>{items.map(agent=><MenuItem key={agent.agentKey} value={agent.agentKey}>{agent.displayName}</MenuItem>)}</TextField>
+ {!busy&&!error&&<><TextField select fullWidth label="Agent terrain" value={selected} onChange={e=>setSelected(e.target.value)} disabled={submitting||!items.length}><MenuItem value="">Sélectionner</MenuItem>{items.map(agent=><MenuItem key={agent.agentKey} value={agent.agentKey}>{agent.displayName}</MenuItem>)}</TextField>
  {!items.length&&<Typography variant="body2">Aucun candidat dans cette page.</Typography>}
- <Stack direction="row" spacing={1}><Button disabled={!cursor} onClick={()=>setCursor(null)}>Première page</Button><Button disabled={!next} onClick={()=>setCursor(next)}>Suivant</Button></Stack>
- <Button variant="contained" disabled>Confirmer l’affectation (non activé)</Button></>}
+ <Stack direction="row" spacing={1}><Button disabled={submitting||!cursor} onClick={()=>setCursor(null)}>Première page</Button><Button disabled={submitting||!next} onClick={()=>setCursor(next)}>Suivant</Button></Stack>
+ {submitError&&<Alert severity="error">{submitError}</Alert>}
+ <Button variant="contained" disabled={submitting||!selected||!!submitError} onClick={confirm}>{submitting?"Affectation en cours…":"Confirmer l’affectation"}</Button></>}
  </Stack>}
  </Box>;
 }
@@ -48,7 +60,7 @@ export default function FieldMissionsPage(){
  if(!enabled)return <Alert severity="info">Le module des missions terrain de test est désactivé.</Alert>;
  return <Box>
  <Typography variant="h4" fontWeight={800} gutterBottom>Missions terrain</Typography>
- <Alert severity="warning" sx={{mb:2}}>Simulation locale uniquement. Consultation en lecture seule ; aucune affectation ni notification réelle.</Alert>
+ <Alert severity="warning" sx={{mb:2}}>Simulation locale uniquement. Affectations fictives uniquement ; aucune notification réelle.</Alert>
  <Paper sx={{p:2,mb:2}}>
  <Stack direction={{xs:"column",sm:"row"}} spacing={2} alignItems={{sm:"center"}}>
  <TextField select label="Statut" value={status} sx={{minWidth:240}} disabled={busy} onChange={e=>{setStatus(e.target.value);setCursor(null);setHistory([]);}}>
@@ -64,7 +76,7 @@ export default function FieldMissionsPage(){
  <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center"><Chip label={labels[item.status]||"Statut inconnu"}/><Typography variant="caption">Mission {item.missionId.slice(0,12)}</Typography></Stack>
  {item.appointment?<><Typography fontWeight={700}>Visite de véhicule</Typography><Typography>{item.appointment.localDateTime.replace("T"," à ")} · {item.appointment.timeZone}</Typography><Typography>{item.appointment.city} — {item.appointment.place}</Typography><Button component="a" href={item.appointment.url} target="_blank" rel="noopener noreferrer" sx={{alignSelf:"flex-start"}}>Voir l’annonce</Button></>:<Typography>Rendez-vous historique non disponible.</Typography>}
  <Typography variant="body2">Agent : {item.assigned?"Affecté":"Non affecté"}</Typography>
- {item.status==="awaiting_assignment"&&item.appointment&&<AgentPicker key={item.missionId+":"+item.version} mission={item}/> }
+ {item.status==="awaiting_assignment"&&item.appointment&&<AgentPicker key={item.missionId+":"+item.version} mission={item} onAssigned={()=>{setCursor(null);setHistory([]);setRefresh(v=>v+1);}}/> }
  </Stack></Paper>)}
  <Stack direction="row" spacing={2}><Button disabled={busy||!history.length} onClick={()=>{setCursor(history[history.length-1]);setHistory(h=>h.slice(0,-1));}}>Précédent</Button><Button disabled={busy||!next} onClick={()=>{setHistory(h=>[...h,cursor]);setCursor(next);}}>Suivant</Button></Stack>
  </Box>;
