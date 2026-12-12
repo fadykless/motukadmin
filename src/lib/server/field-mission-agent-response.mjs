@@ -31,7 +31,17 @@ export function createFieldMissionAgentResponse({db,authenticate,env=process.env
  const eventId=hash(['mission-event-v1',missionId,version,type]);
  const eventRef=db.collection('motukaMissionEventsV1').doc(eventId),adminRef=db.collection('motukaAdminNotificationIntentsV1').doc(eventId),opsRef=db.collection('motukaOpsAlertOutboxV1').doc(eventId);
  for(const r of [eventRef,adminRef,opsRef])if((await tx.get(r)).exists)throw new QueueError(409,'MISSION_EVENT_CONFLICT');
+ const confirmations=[];
+ if(decision==='accept'){
+ for(const recipientRole of ['buyer','seller']){
+ const intentId=hash(['visit-confirmation-v1',missionId,m.visitRevision,m.assignmentVersion,recipientRole]);
+ const intentRef=db.collection('motukaVisitConfirmationIntentsV1').doc(intentId);
+ if((await tx.get(intentRef)).exists)throw new QueueError(409,'VISIT_CONFIRMATION_CONFLICT');
+ confirmations.push({intentRef,intent:{schema:'motuka.visit-confirmation-intent.v1',intentId,eventId,missionId,caseId:m.caseId,requestId:m.requestId,visitRevision:m.visitRevision,missionVersion:version,assignmentVersion:m.assignmentVersion,recipientRole,template:'motuka_confirmation_visite',state:'pending_marketplace_validation',createdAtMs:now,fixtureOnly:true}});
+ }
+ }
  release?.persist();
+ for(const {intentRef,intent} of confirmations)tx.create(intentRef,intent);
  tx.update(ref,{status,version,updatedAtMs:now,...(decision==='accept'?{acceptedAtMs:now}:{refusedAtMs:now})});
  tx.create(eventRef,{schema:'motuka.mission-event.v1',eventId,missionId,caseId:m.caseId,visitRevision:m.visitRevision,missionVersion:version,type,occurredAtMs:now});
  tx.create(adminRef,{schema:'motuka.admin-notification-intent.v1',notificationId:eventId,eventId,missionId,type,audience:'operations',resource:'field_mission',state:'pending_admin_integration',createdAtMs:now});
