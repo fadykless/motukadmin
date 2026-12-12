@@ -6,7 +6,11 @@ export function createFieldAgentSearch({db,reader,env=process.env,clock=Date.now
  if(!actor||!reader)throw new QueueError(403,'MISSION_ACCESS_DENIED');
  if(!validKey(missionId)||(after!==null&&!validKey(after))||!Number.isInteger(limit)||limit<1||limit>50)throw new QueueError(400,'INVALID_AGENT_QUERY');
  const mission=await reader.read({actor,missionId});
- if(mission.status!=='awaiting_assignment'||!mission.appointment)throw new QueueError(409,'MISSION_NOT_ASSIGNABLE');
+ if(!['awaiting_assignment','refused'].includes(mission.status)||!mission.appointment)throw new QueueError(409,'MISSION_NOT_ASSIGNABLE');
+ const current=(await db.collection('motukaFieldMissionsV1').doc(missionId).get()).data();
+ if(!current||current.version!==mission.version||current.assignmentVersion!==mission.assignmentVersion||current.status!==mission.status)throw new QueueError(409,'MISSION_CHANGED');
+ const excluded=mission.status==='refused'?current.assignedAgentKey:null;
+ if(mission.status==='refused'&&!validKey(excluded))throw new QueueError(409,'MISSION_CHANGED');
  const {city,startsAtMs}=mission.appointment;
  const now=clock();
  if(startsAtMs<=now)throw new QueueError(409,'MISSION_EXPIRED');
@@ -16,7 +20,7 @@ export function createFieldAgentSearch({db,reader,env=process.env,clock=Date.now
  const page=snapshot.docs.slice(0,limit),items=[];
  for(const doc of page){
  const agent=doc.data();
- if(!validKey(doc.id)||typeof agent.uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(agent.uid))continue;
+ if(doc.id===excluded||!validKey(doc.id)||typeof agent.uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(agent.uid))continue;
  const user=(await db.collection('users').doc(agent.uid).get()).data();
  if(!eligibleFieldAgent({agent,agentKey:doc.id,user,city,startsAtMs,now}))continue;
  try{items.push(fieldAgentDto(agent));}catch(error){if(!(error instanceof QueueError))throw error;}
