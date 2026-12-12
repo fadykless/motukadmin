@@ -76,6 +76,12 @@ export default function FieldMissionsPage(){
  <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center"><Chip label={labels[item.status]||"Statut inconnu"}/><Typography variant="caption">Mission {item.missionId.slice(0,12)}</Typography></Stack>
  {item.appointment?<><Typography fontWeight={700}>Visite de véhicule</Typography><Typography>{item.appointment.localDateTime.replace("T"," à ")} · {item.appointment.timeZone}</Typography><Typography>{item.appointment.city} — {item.appointment.place}</Typography><Button component="a" href={item.appointment.url} target="_blank" rel="noopener noreferrer" sx={{alignSelf:"flex-start"}}>Voir l’annonce</Button></>:<Typography>Rendez-vous historique non disponible.</Typography>}
  <Typography variant="body2">Agent : {item.status==="refused"?"Dernier agent : refus":item.assigned?"Affecté":"Non affecté"}</Typography>
+ {item.status==="agent_accepted"&&item.appointment&&item.presence&&<Stack spacing={1} sx={{pt:1}}>
+ <Typography variant="subtitle2">Présence prévue des participants</Typography>
+ <Stack direction="row" gap={1} flexWrap="wrap">
+ {["buyer","seller"].map(role=><Chip key={role} size="small" variant="outlined" color={item.presence[role]==="expected_present"?"success":"default"} label={(role==="buyer"?"Acheteur":"Vendeur")+" : "+(item.presence[role]==="expected_present"?"présence prévue confirmée":"en attente de réponse")}/>)}
+ </Stack><Typography variant="caption" color="text.secondary">Déclarations WhatsApp, non constatées sur le terrain.</Typography>
+ </Stack>}
  {["awaiting_assignment","refused"].includes(item.status)&&item.appointment&&<AgentPicker key={item.missionId+":"+item.version} mission={item} onAssigned={()=>{setCursor(null);setHistory([]);setRefresh(v=>v+1);}}/> }
  </Stack></Paper>)}
  <Stack direction="row" spacing={2}><Button disabled={busy||!history.length} onClick={()=>{setCursor(history[history.length-1]);setHistory(h=>h.slice(0,-1));}}>Précédent</Button><Button disabled={busy||!next} onClick={()=>{setHistory(h=>[...h,cursor]);setCursor(next);}}>Suivant</Button></Stack>
