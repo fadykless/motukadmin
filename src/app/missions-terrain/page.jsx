@@ -82,6 +82,19 @@ export default function FieldMissionsPage(){
  {["buyer","seller"].map(role=><Chip key={role} size="small" variant="outlined" color={item.presence[role]==="expected_present"?"success":"default"} label={(role==="buyer"?"Acheteur":"Vendeur")+" : "+(item.presence[role]==="expected_present"?"présence prévue confirmée":"en attente de réponse")}/>)}
  </Stack><Typography variant="caption" color="text.secondary">Déclarations WhatsApp, non constatées sur le terrain.</Typography>
  </Stack>}
+ {item.status==="agent_accepted"&&item.rescheduleReviewOverflow&&<Alert severity="warning">Trop de demandes de report pour cette mission. Une vérification Operations est nécessaire.</Alert>}
+ {item.status==="agent_accepted"&&Array.isArray(item.rescheduleRequests)&&item.rescheduleRequests.length>0&&<Stack spacing={1} sx={{pt:2}}>
+ <Typography variant="subtitle2">Demandes de report</Typography>
+ {item.rescheduleRequests.map(p=><Paper key={p.proposalId} variant="outlined" sx={{p:2}}>
+ <Stack spacing={1}>
+ <Chip size="small" color="warning" label="Validation Operations en attente" sx={{alignSelf:"flex-start"}}/>
+ <Typography variant="body2">Nouveau créneau proposé</Typography>
+ <Typography fontWeight={700}>{p.localDateTime.replace("T"," à ")} · {p.timeZone}</Typography>
+ <Typography>{p.city} — {p.place}</Typography>
+ <Typography variant="caption">Accord acheteur et vendeur enregistré. Le rendez-vous actuel reste inchangé.</Typography>
+ <Alert severity="info">Les actions de validation et de réaffectation ne sont pas encore disponibles.</Alert>
+ </Stack></Paper>)}
+ </Stack>}
  {["awaiting_assignment","refused"].includes(item.status)&&item.appointment&&<AgentPicker key={item.missionId+":"+item.version} mission={item} onAssigned={()=>{setCursor(null);setHistory([]);setRefresh(v=>v+1);}}/> }
  </Stack></Paper>)}
  <Stack direction="row" spacing={2}><Button disabled={busy||!history.length} onClick={()=>{setCursor(history[history.length-1]);setHistory(h=>h.slice(0,-1));}}>Précédent</Button><Button disabled={busy||!next} onClick={()=>{setHistory(h=>[...h,cursor]);setCursor(next);}}>Suivant</Button></Stack>
