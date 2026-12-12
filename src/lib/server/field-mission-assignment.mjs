@@ -26,7 +26,11 @@ export function createFieldMissionAssignment({db,authorizeScope,env=process.env,
  const reservation=await prepareAgentReservation({db,tx,agentKey,missionId,assignmentVersion,startsAtMs:v.slot.startsAtMs,now,env});
  const auditRef=db.collection('motukaFieldAssignmentAuditV1').doc(hash(['field-assignment-v1',missionId,assignmentVersion]));
  if((await tx.get(auditRef)).exists)throw new QueueError(409,'ASSIGNMENT_AUDIT_CONFLICT');
+ const notificationId=hash(['field-agent-assigned-v1',missionId,assignmentVersion,agentKey]);
+ const notificationRef=db.collection('motukaFieldAgentNotificationIntentsV1').doc(notificationId);
+ if((await tx.get(notificationRef)).exists)throw new QueueError(409,'AGENT_NOTIFICATION_CONFLICT');
  reservation.persist();
+ tx.create(notificationRef,{schema:'motuka.field-agent-notification-intent.v1',notificationId,missionId,missionVersion:version,assignmentVersion,recipientAgentKey:agentKey,type:'mission_assigned',state:'pending_agent_integration',createdAtMs:now,fixtureOnly:true});
  tx.update(ref,{status:'assigned',assignedAgentKey:agentKey,assignmentVersion,version,updatedAtMs:now});
  tx.create(auditRef,{schema:'motuka.field-assignment-audit.v1',missionId,agentKey,assignmentVersion,missionVersion:version,actorUid:actor.uid,occurredAtMs:now,fixtureOnly:true});
  return {missionId,status:'assigned',version,assignmentVersion};
