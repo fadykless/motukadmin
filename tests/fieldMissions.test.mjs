@@ -1,0 +1,126 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {createFieldMissionPatch} from "../src/lib/server/field-mission-handlers.mjs";
+import {missionStore} from "../src/lib/server/field-missions.mjs";
+
+const now = Date.parse("2026-12-14T12:00:00Z");
+const caseId = "a".repeat(64), requestId = "b".repeat(64);
+const missionId = createHash("sha256").update(JSON.stringify(["field-visit-mission-v1", caseId, 1])).digest("hex");
+const manager = {uid: "manager", role: "manager"};
+const agent = {uid: "agent", role: "field_agent"};
+const other = {uid: "other", role: "field_agent"};
+const assign = {id: missionId, action: "assign", expectedVersion: 1, agentUid: agent.uid};
+const accept = {id: missionId, action: "accept", expectedVersion: 2, expectedAssignmentVersion: 1};
+const env = {NODE_ENV: "test", WHATSAPP_ADMIN_MISSIONS_TEST_ENABLED: "true", NEXT_PUBLIC_C2_EMULATOR_MODE: "true",
+  GCLOUD_PROJECT: "demo-motuka-c2", GOOGLE_CLOUD_PROJECT: "demo-motuka-c2",
+  FIREBASE_AUTH_EMULATOR_HOST: "127.0.0.1:9099", FIRESTORE_EMULATOR_HOST: "127.0.0.1:8080"};
+
+function fixture() {
+  const records = new Map([
+    ["users/manager", manager], ["users/agent", agent], ["users/other", other],
+    ["motukaFieldMissionsV1/"+missionId, {schema: "motuka.field-mission.v1", missionId, caseId, requestId,
+      visitRevision: 1, version: 1, status: "awaiting_assignment", assignmentVersion: 0, assignedAgentKey: null}],
+    ["waCommerceVisitsV1/"+caseId, {schema: "motuka.whatsapp.visit.v1", caseId, requestId, missionId,
+      revision: 1, status: "awaiting_agent", agreements: {buyer: true, seller: true}, updatedAtMs: now - 1000,
+      slot: {startsAtMs: now + 3600000, localDateTime: "2026-12-14T14:00", timeZone: "Africa/Kinshasa",
+        city: "Kinshasa", place: "Place publique, entrée principale", placeShareConsent: true}}]
+  ]);
+  let queue = Promise.resolve(), failed = false;
+  const db = {collection: collection => ({doc: id => ({path: collection+"/"+id})}), runTransaction: callback => {
+    const result = queue.then(async () => {
+      const writes = [];
+      const value = await callback({
+        get: async ref => {
+          assert.equal(writes.length, 0);
+          return {data: () => structuredClone(records.get(ref.path))};
+        },
+        set: (ref, data) => writes.push([ref.path, data]),
+        create: (ref, data) => {
+          assert.equal(records.has(ref.path), false);
+          writes.push([ref.path, data]);
+        }
+      });
+      if (failed) throw Error("WRITE_FAILURE");
+      for (const [path, data] of writes) records.set(path, structuredClone(data));
+      return value;
+    });
+    queue = result.catch(() => {});
+    return result;
+  }};
+  const run = missionStore(db, {now: () => now, canAssignAccount: async () => true});
+  return {records, db, run, fail: value => {failed = value;}};
+}
+
+test("manager assigns, only the assigned agent accepts, and retries emit one event and handoff", async () => {
+  const f = fixture();
+  await assert.rejects(f.run(assign, agent), /MISSION_ACCESS_DENIED/);
+  assert.equal((await f.run(assign, manager)).status, "assigned");
+  await assert.rejects(f.run(accept, other), /MISSION_AGENT_MISMATCH/);
+  const [first, replay] = await Promise.all([f.run(accept, agent), f.run(accept, agent)]);
+  assert.deepEqual(first, replay);
+  assert.equal(first.status, "agent_accepted");
+  const event = f.records.get("motukaMissionEventsV1/"+first.eventId);
+  assert.equal(event.type, "accepted");
+  assert.equal(event.visitRevision, 1);
+  assert.equal(event.missionVersion, 3);
+  assert.deepEqual(Object.keys(event).sort(), ["schema","eventId","missionId","caseId","visitRevision","missionVersion","type","occurredAtMs"].sort());
+  assert.equal(f.records.get("motukaVisitAcceptanceOutboxV1/"+first.eventId).state, "pending");
+  assert.equal(f.records.get("motukaOpsAlertOutboxV1/"+first.eventId).state, "pending_recipient");
+  assert.equal(f.records.get("waCommerceVisitsV1/"+caseId).status, "awaiting_agent");
+});
+
+test("changed agent, stale assignment version, cancelled visit and blocked role cannot accept", async () => {
+  const f = fixture();
+  await f.run(assign, manager);
+  const updated = await f.run({...assign, expectedVersion: 2, agentUid: other.uid}, manager);
+  assert.equal(updated.assignmentVersion, 2);
+  await assert.rejects(f.run(accept, agent), /MISSION_AGENT_MISMATCH/);
+  await assert.rejects(f.run({...accept, expectedVersion: 3}, other), /MISSION_VERSION_CONFLICT/);
+  f.records.get("users/other").status = "blocked";
+  await assert.rejects(f.run({...accept, expectedVersion: 3, expectedAssignmentVersion: 2}, other), /MISSION_ACCESS_DENIED/);
+  delete f.records.get("users/other").status;
+  f.records.get("waCommerceVisitsV1/"+caseId).status = "cancelled";
+  await assert.rejects(f.run({...accept, expectedVersion: 3, expectedAssignmentVersion: 2}, other), /MISSION_VISIT_STALE/);
+});
+
+test("a failed acceptance leaves all event and notification collections empty", async () => {
+  const f = fixture();
+  await f.run(assign, manager);
+  f.fail(true);
+  await assert.rejects(f.run(accept, agent), /WRITE_FAILURE/);
+  assert.equal(f.records.get("motukaFieldMissionsV1/"+missionId).status, "assigned");
+  assert.equal([...f.records.keys()].filter(path => /EventsV1|OutboxV1|IntentsV1/.test(path)).length, 0);
+  f.fail(false);
+  assert.equal((await f.run(accept, agent)).status, "agent_accepted");
+});
+
+test("handler is closed before Auth outside emulators and refuses client-supplied acceptance identity", async () => {
+  let opened = 0;
+  const f = fixture();
+  const patch = settings => createFieldMissionPatch({env: () => settings, now: () => now, open: async () => {
+    opened++;
+    return {db: f.db, actor: manager, canAssignAccount: async () => true};
+  }});
+  const request = value => new Request("http://localhost/mission", {method: "PATCH", body: JSON.stringify(value)});
+  const params = {params: Promise.resolve({id: missionId})};
+  assert.equal((await patch({...env, NODE_ENV: "production"})(request({action: "accept"}), params)).status, 503);
+  assert.equal((await patch(env)(request({action: "accept", expectedVersion: 2, expectedAssignmentVersion: 1, agentUid: agent.uid}), params)).status, 400);
+  assert.equal(opened, 0);
+  assert.equal((await patch(env)(request({action: "assign", expectedVersion: 1, agentUid: agent.uid}), params)).status, 200);
+  assert.equal(opened, 1);
+});
+
+if (process.env.MOTUKA_COMMERCE_VISIT_STORE) {
+  test("the actual Commerce visit store consumes the event and creates both confirmation intents once", async () => {
+    const {confirmVisitFromMission} = await import(process.env.MOTUKA_COMMERCE_VISIT_STORE);
+    const f = fixture();
+    await f.run(assign, manager);
+    const accepted = await f.run(accept, agent);
+    const visit = await confirmVisitFromMission({db: f.db, eventId: accepted.eventId, now});
+    assert.equal(visit.status, "confirmed");
+    await confirmVisitFromMission({db: f.db, eventId: accepted.eventId, now});
+    const outgoing = [...f.records].filter(([name]) => name.startsWith("waVisitOutboxV1/")).map(([, data]) => data);
+    assert.deepEqual(outgoing.map(intent => [intent.kind, intent.recipient]), [["confirmed", "buyer"], ["confirmed", "seller"]]);
+  });
+}
