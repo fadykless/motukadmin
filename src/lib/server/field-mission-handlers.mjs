@@ -20,6 +20,7 @@ function missionEnvironment(env, at) {
   }
   const projectId=env.WHATSAPP_ADMIN_MISSIONS_PILOT_PROJECT_ID;
   const pilotKey=env.WHATSAPP_ADMIN_MISSIONS_PILOT_KEY;
+  const databaseId=env.WHATSAPP_ADMIN_MISSIONS_PILOT_DATABASE_ID;
   const start=Number(env.WHATSAPP_ADMIN_MISSIONS_PILOT_START_MS);
   const end=Number(env.WHATSAPP_ADMIN_MISSIONS_PILOT_END_MS);
   if (env.WHATSAPP_ADMIN_MISSIONS_PILOT_ENABLED !== "true"
@@ -27,16 +28,22 @@ function missionEnvironment(env, at) {
     || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start<=0 || end-start>3600000 || at<start || at>=end
     || env.FIREBASE_AUTH_EMULATOR_HOST || env.FIRESTORE_EMULATOR_HOST || env.NEXT_PUBLIC_C2_EMULATOR_MODE==="true")
     throw new MissionError(503, "MISSION_PILOT_DISABLED");
-  let account,defaultProject;
+  let account,defaultAccount;
   try {
     account=JSON.parse(env.WHATSAPP_ADMIN_MISSIONS_PILOT_SERVICE_ACCOUNT_JSON||"");
-    defaultProject=JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON||"{}").project_id;
+    defaultAccount=JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON||"{}");
   }catch{
     throw new MissionError(503, "MISSION_PILOT_CONFIG_INVALID");
   }
-  if (account?.project_id!==projectId || projectId===defaultProject || projectId===env.NEXT_PUBLIC_FIREBASE_PROJECT_ID)
-    throw new MissionError(503, "MISSION_PILOT_PROJECT_MISMATCH");
-  return {projectId,pilotKey,pilotEndsAtMs:end,account};
+  if (account?.project_id!==projectId) throw new MissionError(503, "MISSION_PILOT_PROJECT_MISMATCH");
+  const shared=projectId==="motukapp"||projectId===defaultAccount?.project_id||projectId===env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
+  if (shared||databaseId!==undefined) {
+    if(!/^[a-z][a-z0-9-]{2,61}[a-z0-9]$/.test(databaseId||""))
+      throw new MissionError(503, "MISSION_PILOT_NAMED_DATABASE_REQUIRED");
+    if(typeof account.client_email!=="string"||!account.client_email||account.client_email===defaultAccount?.client_email)
+      throw new MissionError(503, "MISSION_PILOT_CONFIG_INVALID");
+  }
+  return {projectId,pilotKey,pilotEndsAtMs:end,account,databaseId};
 }
 
 async function parseCommand(request) {
@@ -73,7 +80,7 @@ export function createFieldMissionPatch({env = () => process.env, now = Date.now
       const {id} = await context.params;
       const input = await parseCommand(request);
       const {db, actor, canAssignAccount} = await open(request, input.action, pilot);
-      if(pilot&&db.projectId!==pilot.projectId)throw new MissionError(503, "MISSION_PILOT_PROJECT_MISMATCH");
+      if(pilot&&(db.projectId!==pilot.projectId||(pilot.databaseId!==undefined&&db.databaseId!==pilot.databaseId)))throw new MissionError(503, "MISSION_PILOT_PROJECT_MISMATCH");
       return json(await missionStore(db, {now, canAssignAccount, pilot})({...input, id}, actor));
     } catch (error) {
       if (error instanceof MissionError) return json({error: error.message}, error.status);

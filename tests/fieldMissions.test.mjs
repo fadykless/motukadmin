@@ -186,3 +186,34 @@ test("Preview uses only the configured Firebase project and active mission pilot
   const accepted=await acceptResponse.json();
   assert.equal(f.records.get("motukaVisitPilotsV1/"+pilotKey+"/acceptances/"+accepted.eventId).state,"pending");
 });
+
+test("Preview on motukapp can use only the selected named database and dedicated credentials",async()=>{
+  const f=fixture(),pilotKey="e".repeat(64),end=now+60000;
+  const base={NODE_ENV:"production",VERCEL_ENV:"preview",WHATSAPP_ADMIN_MISSIONS_PILOT_ENABLED:"true",
+    WHATSAPP_ADMIN_MISSIONS_PILOT_PROJECT_ID:"motukapp",WHATSAPP_ADMIN_MISSIONS_PILOT_KEY:pilotKey,
+    WHATSAPP_ADMIN_MISSIONS_PILOT_START_MS:String(now-1000),WHATSAPP_ADMIN_MISSIONS_PILOT_END_MS:String(end),
+    WHATSAPP_ADMIN_MISSIONS_PILOT_SERVICE_ACCOUNT_JSON:JSON.stringify({project_id:"motukapp",client_email:"pilot@example.test"}),
+    FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify({project_id:"motukapp",client_email:"default@example.test"})};
+  Object.assign(f.records.get("waCommerceVisitsV1/"+caseId),{pilotKey,pilotEndsAtMs:end});
+  Object.assign(f.records.get("motukaFieldMissionsV1/"+missionId),{pilotKey,pilotEndsAtMs:end});
+  let opens=0;
+  let actualDatabase="(default)";
+  const send=async overrides=>{
+    const patch=createFieldMissionPatch({env:()=>({...base,...overrides}),now:()=>now,
+      open:async(_request,_action,pilot)=>{
+        opens++;
+        assert.equal(pilot.databaseId,"motuka-w4-pilot");
+        return {db:{...f.db,projectId:"motukapp",databaseId:actualDatabase},actor:manager,canAssignAccount:async()=>true};
+      }});
+    return patch(new Request("https://test.invalid/mission",{method:"PATCH",
+      body:JSON.stringify({action:"assign",expectedVersion:1,agentUid:agent.uid})}),{params:{id:missionId}});
+  };
+  const named={WHATSAPP_ADMIN_MISSIONS_PILOT_DATABASE_ID:"motuka-w4-pilot"};
+  assert.equal((await send({})).status,503);
+  assert.equal((await send({...named,WHATSAPP_ADMIN_MISSIONS_PILOT_SERVICE_ACCOUNT_JSON:base.FIREBASE_SERVICE_ACCOUNT_JSON})).status,503);
+  assert.equal(opens,0);
+  assert.equal((await send(named)).status,503);
+  assert.equal(f.records.get("motukaFieldMissionsV1/"+missionId).status,"awaiting_assignment");
+  actualDatabase="motuka-w4-pilot";
+  assert.equal((await send(named)).status,200);
+});
