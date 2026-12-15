@@ -124,3 +124,24 @@ if (process.env.MOTUKA_COMMERCE_VISIT_STORE) {
     assert.deepEqual(outgoing.map(intent => [intent.kind, intent.recipient]), [["confirmed", "buyer"], ["confirmed", "seller"]]);
   });
 }
+
+test("an active pilot publishes only its own handoff and an expired window refuses assignment", async () => {
+  const f = fixture();
+  const visit = f.records.get("waCommerceVisitsV1/"+caseId);
+  const mission = f.records.get("motukaFieldMissionsV1/"+missionId);
+  const pilotKey = "d".repeat(64);
+  Object.assign(visit, {pilotKey, pilotEndsAtMs: now});
+  Object.assign(mission, {pilotKey, pilotEndsAtMs: now});
+  await assert.rejects(f.run(assign, manager), /MISSION_PILOT_STALE/);
+  mission.pilotEndsAtMs = now + 60000;
+  await assert.rejects(f.run(assign, manager), /MISSION_PILOT_STALE/);
+  visit.pilotEndsAtMs = mission.pilotEndsAtMs;
+  await f.run(assign, manager);
+  const accepted = await f.run(accept, agent);
+  const path = "motukaVisitPilotsV1/"+pilotKey+"/acceptances/"+accepted.eventId;
+  assert.equal(f.records.get(path).pilotKey, pilotKey);
+  assert.equal(f.records.get(path).state, "pending");
+  assert.equal(f.records.has("motukaVisitAcceptanceOutboxV1/"+accepted.eventId), false);
+  assert.equal(f.records.has("motukaOpsAlertOutboxV1/"+accepted.eventId), false);
+  assert.deepEqual(await f.run(accept, agent), accepted);
+});

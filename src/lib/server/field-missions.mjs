@@ -52,6 +52,12 @@ export function missionStore(db, {now = Date.now, canAssignAccount} = {}) {
         || !Number.isSafeInteger(visit.slot?.startsAtMs) || visit.slot.startsAtMs <= at)
         throw new MissionError(409, "MISSION_VISIT_STALE");
 
+      const pilot=mission.pilotKey!==undefined||visit.pilotKey!==undefined;
+      if(pilot&&(!key(mission.pilotKey)||mission.pilotKey!==visit.pilotKey
+        ||!Number.isSafeInteger(mission.pilotEndsAtMs)||mission.pilotEndsAtMs!==visit.pilotEndsAtMs
+        ||mission.pilotEndsAtMs<=at))
+        throw new MissionError(409, "MISSION_PILOT_STALE");
+
       const replay = !assigning && mission.status === "agent_accepted" && mission.version === expectedVersion + 1
         && mission.assignmentVersion === expectedAssignmentVersion;
       if (replay) {
@@ -78,14 +84,19 @@ export function missionStore(db, {now = Date.now, canAssignAccount} = {}) {
         const resource = {type: "field_mission", id};
         tx.create(db.collection(EVENTS).doc(eventId), {schema: "motuka.mission-event.v1", eventId, missionId: id,
           caseId: mission.caseId, visitRevision: mission.visitRevision, missionVersion: next.version, type, occurredAtMs: at});
-        tx.create(db.collection("motukaAdminNotificationIntentsV1").doc(eventId), {schema: "motuka.admin-notification-intent.v1",
-          notificationId: eventId, eventId, missionId: id, type, audience: "operations", resource,
-          state: "pending_admin_integration", createdAtMs: at});
-        tx.create(db.collection("motukaOpsAlertOutboxV1").doc(eventId), {schema: "motuka.ops-alert-intent.v1",
-          intentId: eventId, eventId, missionId: id, missionVersion: next.version, type, audience: "operations", resource,
-          channel: "whatsapp", state: "pending_recipient", createdAtMs: at});
-        if (type === "accepted") tx.create(db.collection("motukaVisitAcceptanceOutboxV1").doc(eventId),
-          {eventId, missionId: id, state: "pending", createdAtMs: at});
+        if (!pilot) {
+          tx.create(db.collection("motukaAdminNotificationIntentsV1").doc(eventId), {schema: "motuka.admin-notification-intent.v1",
+            notificationId: eventId, eventId, missionId: id, type, audience: "operations", resource,
+            state: "pending_admin_integration", createdAtMs: at});
+          tx.create(db.collection("motukaOpsAlertOutboxV1").doc(eventId), {schema: "motuka.ops-alert-intent.v1",
+            intentId: eventId, eventId, missionId: id, missionVersion: next.version, type, audience: "operations", resource,
+            channel: "whatsapp", state: "pending_recipient", createdAtMs: at});
+        }
+        if (type === "accepted") {
+          const queue=pilot?"motukaVisitPilotsV1/"+mission.pilotKey+"/acceptances":"motukaVisitAcceptanceOutboxV1";
+          tx.create(db.collection(queue).doc(eventId), {eventId, missionId: id, state: "pending", createdAtMs: at,
+            ...(pilot?{pilotKey:mission.pilotKey,pilotEndsAtMs:mission.pilotEndsAtMs}:{})});
+        }
       }
       return {missionId: id, status: next.status, version: next.version, assignmentVersion: next.assignmentVersion, eventId};
     });
