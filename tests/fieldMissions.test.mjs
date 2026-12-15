@@ -145,3 +145,44 @@ test("an active pilot publishes only its own handoff and an expired window refus
   assert.equal(f.records.has("motukaOpsAlertOutboxV1/"+accepted.eventId), false);
   assert.deepEqual(await f.run(accept, agent), accepted);
 });
+
+test("Preview uses only the configured Firebase project and active mission pilot", async () => {
+  const f = fixture();
+  const pilotKey="e".repeat(64),projectId="motuka-w4-pilot-test",end=now+60000;
+  const settings={NODE_ENV:"production",VERCEL_ENV:"preview",WHATSAPP_ADMIN_MISSIONS_PILOT_ENABLED:"true",
+    WHATSAPP_ADMIN_MISSIONS_PILOT_PROJECT_ID:projectId,WHATSAPP_ADMIN_MISSIONS_PILOT_KEY:pilotKey,
+    WHATSAPP_ADMIN_MISSIONS_PILOT_START_MS:String(now-1000),WHATSAPP_ADMIN_MISSIONS_PILOT_END_MS:String(end),
+    WHATSAPP_ADMIN_MISSIONS_PILOT_SERVICE_ACCOUNT_JSON:JSON.stringify({project_id:projectId}),
+    NEXT_PUBLIC_FIREBASE_PROJECT_ID:"motuka-app-main"};
+  let opens=0;
+  let dbProject="wrong-project";
+  const patch=overrides=>createFieldMissionPatch({env:()=>({...settings,...overrides}),now:()=>now,
+    open:async (_request,action,pilot)=>{
+      opens++;
+      assert.equal(pilot.pilotKey,pilotKey);
+      assert.equal(pilot.projectId,projectId);
+      return {db:{...f.db,projectId:dbProject},actor:action==="assign"?manager:agent,canAssignAccount:async()=>true};
+    }});
+  const params={params:{id:missionId}};
+  const send=(run,{id,...body})=>run(new Request("https://test.invalid/mission",{method:"PATCH",body:JSON.stringify(body)}),params);
+  for (const overrides of [
+    {VERCEL_ENV:"production"},
+    {WHATSAPP_ADMIN_MISSIONS_PILOT_END_MS:String(now)},
+    {NEXT_PUBLIC_FIREBASE_PROJECT_ID:projectId},
+    {FIREBASE_AUTH_EMULATOR_HOST:"127.0.0.1:9099"},
+    {WHATSAPP_ADMIN_MISSIONS_PILOT_SERVICE_ACCOUNT_JSON:'{"project_id":"another-project"}'}
+  ]) assert.equal((await send(patch(overrides),assign)).status,503);
+  assert.equal(opens,0);
+  assert.equal((await send(patch(),assign)).status,503);
+  dbProject=projectId;
+  assert.equal((await send(patch(),assign)).status,403);
+  const visit=f.records.get("waCommerceVisitsV1/"+caseId);
+  const mission=f.records.get("motukaFieldMissionsV1/"+missionId);
+  Object.assign(visit,{pilotKey,pilotEndsAtMs:end});
+  Object.assign(mission,{pilotKey,pilotEndsAtMs:end});
+  assert.equal((await send(patch(),assign)).status,200);
+  const acceptResponse=await send(patch(),accept);
+  assert.equal(acceptResponse.status,200);
+  const accepted=await acceptResponse.json();
+  assert.equal(f.records.get("motukaVisitPilotsV1/"+pilotKey+"/acceptances/"+accepted.eventId).state,"pending");
+});

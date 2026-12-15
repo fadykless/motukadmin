@@ -20,7 +20,7 @@ function habilitated(user, roles) {
   return roles.includes(user?.role) && !["blocked", "disabled"].includes(user.status);
 }
 
-export function missionStore(db, {now = Date.now, canAssignAccount} = {}) {
+export function missionStore(db, {now = Date.now, canAssignAccount, pilot: previewPilot} = {}) {
   return async ({id, action, expectedVersion, expectedAssignmentVersion, agentUid}, actor) => {
     if (!key(id) || !version(expectedVersion) || !["assign", "accept"].includes(action)
       || (action === "assign" && !uid(agentUid)) || (action === "accept" && !version(expectedAssignmentVersion)))
@@ -53,6 +53,9 @@ export function missionStore(db, {now = Date.now, canAssignAccount} = {}) {
         throw new MissionError(409, "MISSION_VISIT_STALE");
 
       const pilot=mission.pilotKey!==undefined||visit.pilotKey!==undefined;
+      if(previewPilot&&(mission.pilotKey!==previewPilot.pilotKey||visit.pilotKey!==previewPilot.pilotKey
+        ||mission.pilotEndsAtMs!==previewPilot.pilotEndsAtMs||visit.pilotEndsAtMs!==previewPilot.pilotEndsAtMs))
+        throw new MissionError(403, "MISSION_OUTSIDE_ACTIVE_PILOT");
       if(pilot&&(!key(mission.pilotKey)||mission.pilotKey!==visit.pilotKey
         ||!Number.isSafeInteger(mission.pilotEndsAtMs)||mission.pilotEndsAtMs!==visit.pilotEndsAtMs
         ||mission.pilotEndsAtMs<=at))
